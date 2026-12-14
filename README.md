@@ -4,23 +4,27 @@ A Linux touchpad server for a separately developed Android client. A paired phon
 
 ## Install on Linux
 
-Run from this directory as your regular desktop user. The installer builds the locked release with GTK4, installs the app and user service, and checks uinput access. It leaves system packages, firewall rules and device permissions alone. Use the check first for missing dependencies and distribution-specific package commands.
+Run one command from this directory as your normal desktop user. No separate Cargo build is needed.
 
 ```sh
-./install.sh --check
-./install.sh --enable
-"$HOME/.local/bin/barepadctl" doctor
+./install.sh
 ```
+
+To install and immediately start the server with automatic startup at login, use `./install.sh --enable` instead.
+
+The installer checks native build tools, GTK4 headers and runtime packages. If needed, it requests sudo for pacman, apt, dnf or zypper and lets the package manager show the transaction. If Rust 1.92 or newer and Cargo are unavailable, it installs stable Rust with rustup, downloading the official installer over HTTPS if necessary. These steps and uncached Cargo dependencies require internet access during installation. The build itself runs as your user.
+
+It builds all three release binaries from Cargo.lock, installs them in ~/.local/bin, and registers the desktop launcher and systemd user unit. If uinput is inaccessible, an interactive install offers to load the kernel module and, if necessary, install a udev rule. Read the [permission implications](docs/compatibility.md) before accepting. No firewall rules change. Use `./install.sh --check` to check prerequisites without installing anything. After starting the server, verify it with `~/.local/bin/barepadctl doctor`.
 
 Open **Barepad** in your app launcher or run `~/.local/bin/barepad`. Choose **Pair new device**. For the phone side, follow the [Android client development guide](docs/android-integration.md). If the phone app is still being built, try the simulator below.
 
 - `./install.sh` installs for your account without enabling login startup. Start the service with `systemctl --user start barepadd.service`. Use `restart` after updating an existing installation. Stop any foreground daemon first.
 - `./install.sh --enable` also enables and restarts the user service. An active phone will disconnect. Repeat to update. If uinput access is missing, follow the [permission instructions](docs/compatibility.md).
-- `./uninstall.sh` disables the per-user service and removes the installed files. Configuration, identity and trusted devices remain.
+- `./uninstall.sh` disables the per-user service and removes the installed files. Configuration, identity, trusted devices, shared build dependencies and any approved system udev rule remain.
 - `./install.sh --system` builds as your user and uses sudo for installation under /usr/local. Each desktop user can then run `systemctl --user daemon-reload` and `systemctl --user enable --now barepadd.service`. To remove, disable and stop the service in each account, then run `./uninstall.sh --system`. Avoid mixing user and system installs.
 - Package builders can use `DESTDIR` and `PREFIX=/usr` with prebuilt binaries. Running the installer directly as root also selects system-wide, copy-only mode.
 
-The per-user scripts use ~/.local/bin, the XDG data directory for launcher and docs, and the XDG config directory for systemd user units. Add ~/.local/bin to PATH to use the short command names. The installer recognizes pacman, apt, dnf and zypper for dependency hints. Linux with uinput, an active local logind desktop and GTK4 is required for the complete app.
+The per-user scripts use ~/.local/bin, the XDG data directory for launcher and docs, and the XDG config directory for systemd user units. Add ~/.local/bin to PATH to use the short command names. On other package managers, install the prerequisites below manually and rerun the installer. Linux with uinput, an active local logind desktop and GTK4 is required for the complete app.
 
 ## Build
 

@@ -4,8 +4,9 @@ cd "$(dirname "$0")"
 
 usage() {
     cat <<'HELP'
-Usage: ./install.sh [--check | --enable | --system]
-  No flags  Build and install for the current user, without root.
+Usage: ./install.sh [--check | --enable | --system | --prebuilt]
+  No flags  Install dependencies, build and install for the current user.
+            Missing system packages require sudo.
   --check   Check build tools, desktop and device access without installing.
   --enable  Install for the current user, start now and enable at login.
   --system  Build as your user, then use sudo to install under /usr/local.
@@ -47,28 +48,107 @@ else
     execdir=$bin
 fi
 
-check_tools() {
-    missing=
-    for tool in cargo rustc cc c++ cmake make pkg-config install; do
-        command -v "$tool" >/dev/null 2>&1 || missing="$missing $tool"
+# Check capabilities first so an already provisioned machine needs no sudo.
+missing_native() {
+    for tool in cc c++ cmake make pkg-config install loginctl systemctl pgrep udevadm; do
+        command -v "$tool" >/dev/null 2>&1 || printf ' %s' "$tool"
     done
-    pkg-config --exists gtk4 2>/dev/null || missing="$missing gtk4-dev"
+    pkg-config --exists gtk4 2>/dev/null || printf ' gtk4-dev'
+    if ! pkg-config --exists libinput 2>/dev/null &&
+       ! /sbin/ldconfig -p 2>/dev/null | grep -q 'libinput\.so'; then
+        printf ' libinput'
+    fi
+    if ! rust_ready && ! command -v curl >/dev/null; then printf ' curl'; fi
+}
+
+rust_ready() {
+    # gtk4 0.11 and the glib bindings in Cargo.lock require Rust 1.92.
+    version=$(rustc --version 2>/dev/null) || return 1
+    printf '%s\n' "$version" | awk -F '[ .]' '$2 > 1 || ($2 == 1 && $3 >= 92) { ok=1 } END { exit !ok }' &&
+        cargo --version >/dev/null 2>&1
+}
+
+native_packages() {
+    echo "Installing Barepad build and desktop dependencies with sudo."
+    command -v sudo >/dev/null || fail "Install sudo or ask your administrator to install:$missing"
+    # Keep package manager prompts and signature verification enabled.
+    if command -v pacman >/dev/null; then
+        sudo pacman -S --needed gcc make cmake pkgconf gtk4 procps-ng libinput systemd curl ca-certificates
+    elif command -v apt-get >/dev/null; then
+        sudo apt-get update
+        sudo apt-get install build-essential cmake pkg-config libgtk-4-dev procps libinput10 systemd udev curl ca-certificates
+    elif command -v dnf >/dev/null; then
+        sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config gtk4-devel procps-ng libinput systemd systemd-udev curl ca-certificates
+    elif command -v zypper >/dev/null; then
+        sudo zypper install gcc gcc-c++ make cmake pkg-config gtk4-devel procps libinput10 systemd udev curl ca-certificates
+    else
+        fail "Unrecognized package manager. Install these requirements and rerun:$missing"
+    fi
+}
+
+prepare_build() {
+    # Reuse an installed rustup even when its bin directory is outside PATH.
+    if ! rust_ready && [ -x "${CARGO_HOME:-$HOME/.cargo}/bin/rustc" ]; then
+        PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+        export PATH
+    fi
+    missing=$(missing_native)
+    if [ "$action" = --check ]; then
+        rust_ready || missing="$missing Rust>=1.92 Cargo"
+        [ -z "$missing" ] || fail "Missing requirements:$missing. Run ./install.sh to install them."
+    fi
     if [ -n "$missing" ]; then
-        echo "Missing build requirements:$missing" >&2
-        echo "Install current stable Rust and development packages for your distribution." >&2
-        if command -v pacman >/dev/null; then
-            echo "sudo pacman -S --needed base-devel cmake pkgconf gtk4 procps-ng libinput" >&2
-        elif command -v apt-get >/dev/null; then
-            echo "sudo apt-get install build-essential cmake pkg-config libgtk-4-dev procps libinput10" >&2
-        elif command -v dnf >/dev/null; then
-            echo "sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config gtk4-devel procps-ng libinput" >&2
-        elif command -v zypper >/dev/null; then
-            echo "sudo zypper install gcc gcc-c++ make cmake pkg-config gtk4-devel procps libinput10" >&2
+        echo "Missing requirements:$missing"
+        native_packages
+        missing=$(missing_native)
+        [ -z "$missing" ] || fail "Still missing after package installation:$missing"
+    fi
+    if ! rust_ready; then
+        echo "Installing stable Rust for this build using rustup."
+        if ! command -v rustup >/dev/null; then
+            # Bootstrap as the desktop user. Leave shell profiles and default toolchains alone.
+            setup=$(mktemp -d)
+            trap 'rm -rf "$setup"' EXIT
+            curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o "$setup/rustup.sh"
+            sh "$setup/rustup.sh" -y --no-modify-path --profile minimal --default-toolchain none
+            rm -rf "$setup"
+            trap - EXIT
+            PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
+            export PATH
         fi
-        exit 1
+        rustup toolchain install stable --profile minimal
+        export RUSTUP_TOOLCHAIN=stable
+        PATH="$(dirname "$(rustup which --toolchain stable rustc)"):$PATH"
+        export PATH
+        rust_ready || fail "The GTK build requires Rust 1.92 or newer and Cargo."
     fi
     echo "Found $(rustc --version) and GTK $(pkg-config --modversion gtk4)."
 }
+offer_uinput() {
+    [ -w /dev/uinput ] && return 0
+    [ -t 0 ] && command -v sudo >/dev/null || return 0
+    echo "Barepad needs write access to /dev/uinput."
+    echo "This can load uinput and grant the active local seat access."
+    echo "Any program running as that user could then create virtual input devices."
+    printf 'Set up uinput on this machine with sudo? [y/N] '
+    read -r reply || return 0
+    case "$reply" in y|Y|yes|YES) ;; *) return 0 ;; esac
+    if [ ! -e /dev/uinput ]; then
+        sudo modprobe uinput
+        sudo udevadm settle
+    fi
+    [ -w /dev/uinput ] && return 0
+    rule=/etc/udev/rules.d/70-barepad.rules
+    if [ -e "$rule" ] || [ -L "$rule" ]; then
+        cmp -s packaging/70-barepad.rules "$rule" || fail "Existing $rule differs. Leaving it untouched."
+    else
+        sudo install -Dm644 packaging/70-barepad.rules "$rule"
+    fi
+    sudo udevadm control --reload-rules
+    sudo udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput
+    sudo udevadm settle
+}
+
 check_runtime() {
     for tool in loginctl pgrep; do
         command -v "$tool" >/dev/null || { echo "Missing $tool. Install systemd-logind and procps." >&2; return 1; }
@@ -79,14 +159,17 @@ check_runtime() {
 }
 build_dir=${BIN_DIR:-${CARGO_TARGET_DIR:-target}/release}
 if ! "$prebuilt"; then
-    check_tools
+    prepare_build
     if [ "$action" = --check ]; then
         check_runtime
         systemctl --user show-environment >/dev/null || fail "User systemd unavailable. Foreground mode is still possible."
         echo "User service manager available."
         exit 0
     fi
-    cargo build --locked --release --features gui --target-dir "${CARGO_TARGET_DIR:-target}"
+    echo "Building barepadd, barepadctl and barepad in release mode..."
+    build_dir=${CARGO_TARGET_DIR:-target}/release
+    cargo build --locked --release --features gui --bins --target-dir "${CARGO_TARGET_DIR:-target}"
+    offer_uinput
     if "$system"; then
         exec sudo env PREFIX="$prefix" BIN_DIR="$build_dir" ./install.sh --prebuilt
     fi
@@ -109,7 +192,7 @@ for file in LICENSE README.md packaging/70-barepad.rules; do
     install -Dm644 "$file" "$share/doc/barepad/${file##*/}"
 done
 [ -z "$dest" ] || exit 0
-echo "Barepad installed in $bin"
+echo "Installed barepadd, barepadctl and barepad in $bin"
 if "$system"; then
     echo "As your desktop user run systemctl --user daemon-reload and systemctl --user enable --now barepadd.service"
     exit 0
