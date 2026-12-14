@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Barepad
+Comment=Manage a wireless touchpad
+Exec=barepad
+Icon=input-touchpad
+Categories=Settings;HardwareSettings;
+Terminal=false

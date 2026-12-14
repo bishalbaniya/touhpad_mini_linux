@@ -1,0 +1,19 @@
+pkgname=barepad
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Wireless touchpad server"
+arch=('x86_64' 'aarch64')
+license=('MIT')
+depends=('gtk4' 'systemd' 'procps-ng' 'libinput')
+makedepends=('rust' 'pkgconf' 'cmake')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+build() {
+    cd "$pkgname-$pkgver"
+    cargo build --release --locked --features gui
+}
+package() {
+    cd "$pkgname-$pkgver"
+    DESTDIR="$pkgdir" PREFIX=/usr ./install.sh
+    install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

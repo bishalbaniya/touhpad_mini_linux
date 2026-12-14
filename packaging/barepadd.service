@@ -1,0 +1,16 @@
+[Unit]
+Description=Barepad wireless touchpad
+After=graphical-session.target
+PartOf=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/barepadd
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+UMask=0077
+RestrictSUIDSGID=yes
+LockPersonality=yes
+
+[Install]
+WantedBy=default.target

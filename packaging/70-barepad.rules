@@ -1,0 +1,2 @@
+# Optional. Grant the active local seat access to uinput only.
+SUBSYSTEM=="misc", KERNEL=="uinput", MODE="0660", GROUP="root", TAG+="uaccess"
