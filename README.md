@@ -2,6 +2,26 @@
 
 A Linux touchpad server for a separately developed Android client. A paired phone sends snapshots of up to five fingers over local TLS. The daemon creates one kernel input device for the active connection. The native backend lets libinput and the desktop handle gestures. The mouse backend implements movement, tapping, dragging and two-axis scrolling.
 
+## Install on Linux
+
+Run from this directory as your regular desktop user. The installer builds the locked release with GTK4, installs the app and user service, and checks uinput access. It leaves system packages, firewall rules and device permissions alone. Use the check first for missing dependencies and distribution-specific package commands.
+
+```sh
+./install.sh --check
+./install.sh --enable
+"$HOME/.local/bin/barepadctl" doctor
+```
+
+Open **Barepad** in your app launcher or run `~/.local/bin/barepad`. Choose **Pair new device**. For the phone side, follow the [Android client development guide](docs/android-integration.md). If the phone app is still being built, try the simulator below.
+
+- `./install.sh` installs for your account without enabling login startup. Start the service with `systemctl --user start barepadd.service`. Use `restart` after updating an existing installation. Stop any foreground daemon first.
+- `./install.sh --enable` also enables and restarts the user service. An active phone will disconnect. Repeat to update. If uinput access is missing, follow the [permission instructions](docs/compatibility.md).
+- `./uninstall.sh` disables the per-user service and removes the installed files. Configuration, identity and trusted devices remain.
+- `./install.sh --system` builds as your user and uses sudo for installation under /usr/local. Each desktop user can then run `systemctl --user daemon-reload` and `systemctl --user enable --now barepadd.service`. To remove, disable and stop the service in each account, then run `./uninstall.sh --system`. Avoid mixing user and system installs.
+- Package builders can use `DESTDIR` and `PREFIX=/usr` with prebuilt binaries. Running the installer directly as root also selects system-wide, copy-only mode.
+
+The per-user scripts use ~/.local/bin, the XDG data directory for launcher and docs, and the XDG config directory for systemd user units. Add ~/.local/bin to PATH to use the short command names. The installer recognizes pacman, apt, dnf and zypper for dependency hints. Linux with uinput, an active local logind desktop and GTK4 is required for the complete app.
+
 ## Build
 
 Use recent stable Rust with Cargo, a C/C++ build toolchain, CMake and pkg-config. This checkout was built with Rust 1.100.1. GTK4 development headers are needed only for the window. For example, install `base-devel cmake gtk4` on Arch or `build-essential cmake pkg-config libgtk-4-dev` on Debian-family systems plus a current Rust toolchain. Runtime requires Linux uinput, udev, libinput, systemd-logind with loginctl, and pgrep from procps. The application has no cloud dependencies.
@@ -40,26 +60,6 @@ barepadctl pair --raw | ./target/debug/examples/client --pair --addr 127.0.0.1:4
 In another terminal run `barepadctl status`, compare pending.id to the simulator output, then `barepadctl approve DEVICE_ID`. The client retries pending requests automatically. After approval use `./target/debug/examples/client --seconds 10` for discovery or specify an address. The simulator uses the first resolved service and one saved server pin. Select an explicit address when multiple servers are visible.
 
 **Gesture simulations affect the real desktop.** Use a disposable session with a safe target. Add `--gesture move`, `tap`, `drag`, `scroll`, `five`, `stationary`, `cancel`, `stall` or `stress`. Stall intentionally loses its connection. Stop the simulator before touching sensitive applications.
-
-## Install and uninstall
-
-After the GUI release build, install the three binaries, service, desktop entry and documentation under /usr/local. Installation neither enables the daemon nor changes input permissions.
-
-```sh
-sudo ./install.sh
-systemctl --user daemon-reload
-barepadctl enable
-barepadctl start
-barepadctl status
-```
-
-Remove the installed files with the following. User configuration, identities and trust remain private in XDG storage. Remove an optional rule separately only if you installed it.
-
-```sh
-systemctl --user disable --now barepadd.service
-sudo ./uninstall.sh
-systemctl --user daemon-reload
-```
 
 ## Management
 
